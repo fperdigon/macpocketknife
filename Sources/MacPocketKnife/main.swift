@@ -78,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let dictate = NSMenuItem(title: "Dictate", action: nil, keyEquivalent: "")
     private let recordAudio = NSMenuItem(title: "Record audio…", action: nil, keyEquivalent: "")
     private let recordScreen = NSMenuItem(title: "Record screen…", action: nil, keyEquivalent: "")
+    private let screenshot = NSMenuItem(title: "Screenshot to clipboard…", action: nil, keyEquivalent: "")
+    private var screenshotRunning = false
     private let authorization = NSMenuItem(title: "Notifications: checking…", action: nil, keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -150,6 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordAudio.target = self
         recordAudio.action = #selector(toggleAudioRecording)
         menu.addItem(recordAudio)
+        screenshot.target = self
+        screenshot.action = #selector(captureScreenshot)
+        screenshot.toolTip = "Select an area (Space switches to a window, Esc cancels) and copy it to the clipboard."
+        menu.addItem(screenshot)
         let recordings = NSMenuItem(title: "Show recordings in Finder", action: #selector(showRecordings), keyEquivalent: "")
         recordings.target = self
         menu.addItem(recordings)
@@ -399,6 +405,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.audioRecording.toggle(settings: self.settings.settings)
                 }
             audioOptionsWindow?.show()
+        }
+    }
+
+    @objc private func captureScreenshot() {
+        guard !screenshotRunning else { return }
+        screenshotRunning = true
+        screenshot.isEnabled = false
+        let capture = ScreenshotToClipboard(clipboardChangeCount: { NSPasteboard.general.changeCount })
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result = capture.capture()
+            await self?.finishScreenshot(result)
+        }
+    }
+
+    private func finishScreenshot(_ result: ScreenshotResult) async {
+        screenshotRunning = false
+        screenshot.isEnabled = true
+        switch result {
+        case .copied:
+            await localNotifier.deliver(Notice(kind: .info, title: "Screenshot copied", body: "Paste it with Command-V."))
+        case .cancelled:
+            break
+        case .failed:
+            showScreenshotFailure()
+        }
+    }
+
+    private func showScreenshotFailure() {
+        let alert = NSAlert()
+        alert.messageText = "Screenshot failed"
+        alert.informativeText = "The screenshot could not be copied. Check that MacPocketKnife is allowed in Screen Recording."
+        alert.addButton(withTitle: "Open Screen Recording Settings")
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn, let url = URL(string: PrivacyPane.screenRecording.settingsURLString) {
+            NSWorkspace.shared.open(url)
         }
     }
 

@@ -27,6 +27,12 @@ those services are outside this app's control. Empty sessions leave the clipboar
 unchanged; errors discard the session. Recording is limited to ten minutes.
 Only dictation preferences (shortcut and language) are stored in UserDefaults.
 
+## Screenshot to clipboard
+
+**Screenshot to clipboard…** runs the system `screencapture` tool and places the
+image on the general clipboard only. The app does not store, log, read or send the
+screenshot. Clipboard managers and Universal Clipboard are outside this app's control.
+
 ## Audio-only recording
 
 **Record audio…** uses Apple's ScreenCaptureKit and AVAssetWriter locally to save

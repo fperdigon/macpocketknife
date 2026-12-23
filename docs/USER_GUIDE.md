@@ -242,6 +242,18 @@ There is no duration limit. Recording does not keep the Mac awake: sleep,
 locking, and lid behavior still apply. All capture and encoding stay on the Mac;
 recording content is never logged or sent to Telegram.
 
+## Screenshot to clipboard
+
+Choose **Screenshot to clipboard…** in the menu bar. The pointer turns into the
+native crosshair: drag to select an area, press Space to switch to window mode,
+or press Esc to cancel. The image goes straight to the clipboard, so paste it
+with Command-V into WhatsApp, Messages, Slack or any other app. Nothing is
+saved to disk. The menu item is disabled while a selection is in progress, and
+it works while a screen or audio recording is running.
+
+It needs the same Screen Recording permission as the recorder. If the capture
+fails, the app offers a shortcut to the Screen Recording privacy pane.
+
 ## External sleep blockers
 
 The app applies these rules:
