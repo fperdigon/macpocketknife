@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Screenshot to clipboard…** menu item: select an area or window and paste it anywhere with Command-V; nothing is saved to disk.
 - Local logging with daily files rotated over 30 days (#90).
 - Audio-only recording mode: microphone and system audio saved to m4a (#96).
 - Screen Recording and Microphone permission shortcuts are always shown, including a Microphone settings link when recording access is denied (#91, #92).
