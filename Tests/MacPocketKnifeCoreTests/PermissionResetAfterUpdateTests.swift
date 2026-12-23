@@ -29,14 +29,33 @@ private final class ResetRunner: UpdateProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [[String]] = []
     var failures: Set<String> = []
-    var delay: TimeInterval = 0
+    private var inFlight = 0
+    private var peak = 0
+    private var released = false
+    /// When set, each call waits (bounded) until this many calls are in flight at once.
+    var overlapTarget = 0
+    var maxConcurrent: Int { lock.lock(); defer { lock.unlock() }; return peak }
     var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return recorded }
     init(storage: ResetStorage) { self.storage = storage }
     func run(_ executable: String, arguments: [String]) throws {
         #expect(storage.writes == 0)
         #expect(executable == "/usr/bin/tccutil")
-        lock.lock(); recorded.append(arguments); lock.unlock()
-        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        lock.lock()
+        recorded.append(arguments)
+        inFlight += 1
+        peak = max(peak, inFlight)
+        lock.unlock()
+        // Bounded wait so a serial implementation fails the assertion instead of hanging.
+        let deadline = Date().addingTimeInterval(5)
+        while overlapTarget > 0 && Date() < deadline {
+            lock.lock()
+            if inFlight >= overlapTarget { released = true }
+            let open = released
+            lock.unlock()
+            if open { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        lock.lock(); inFlight -= 1; lock.unlock()
         if failures.contains(arguments[1]) { throw CocoaError(.executableLoad) }
     }
 }
@@ -108,12 +127,11 @@ private final class ResetRunner: UpdateProcessRunning, @unchecked Sendable {
 @Test func permissionResetRunsConcurrentlyAndSyncWrapperWorks() async {
     let storage = ResetStorage()
     let runner = ResetRunner(storage: storage)
-    runner.delay = 0.6
+    runner.overlapTarget = 3
     let reset = PermissionResetAfterUpdate(processes: runner, storage: storage, buildID: { "new" }, logger: .noop)
-    let start = Date()
     #expect(await reset.run(enabled: true, channel: "stable", environment: [:], arguments: []))
-    // Three serial 0.6 s resets would take at least 1.8 s; allow scheduling slack.
-    #expect(Date().timeIntervalSince(start) < 1.5)
+    // Deterministic: all three resets must have been in flight at the same time.
+    #expect(runner.maxConcurrent == 3)
     #expect(runner.calls.count == 3)
     let storage2 = ResetStorage()
     let again = PermissionResetAfterUpdate(processes: ResetRunner(storage: storage2), storage: storage2,
