@@ -6,7 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **Screenshot to clipboard…** menu item: select an area or window and paste it anywhere with Command-V; nothing is saved to disk.
+- **Screenshot to clipboard…** menu item: select an area or window and paste it anywhere with Command-V. The image is also saved as a PNG (`Screenshot YYYY-MM-DD at HH.MM.SS.png`) in the recordings folder; if saving fails the clipboard copy still stands.
+- Hover tooltips on **Screenshot to clipboard…**, **Record screen…** and **Record audio…** show where files are saved.
+- **Show recordings in Finder** is now **Show recordings and screenshots in Finder**.
 - Local logging with daily files rotated over 30 days (#90).
 - Audio-only recording mode: microphone and system audio saved to m4a (#96).
 - Screen Recording and Microphone permission shortcuts are always shown, including a Microphone settings link when recording access is denied (#91, #92).

@@ -33,12 +33,15 @@ public enum ScreenshotFailure: Equatable, Sendable {
 
 public enum ScreenshotResult: Equatable, Sendable {
     case copied
+    case copiedAndSaved
+    case copiedButNotSaved(ScreenshotSaveFailure)
     case cancelled
     case failed(ScreenshotFailure)
 }
 
 /// Captures an interactive screenshot straight into the clipboard with the system `screencapture` tool.
-/// Nothing is written to disk and the image is never read, logged or stored by the app.
+/// With a `ScreenshotSaver` the copied image is also saved as a PNG; without one nothing is written
+/// to disk. The image is never logged.
 public struct ScreenshotToClipboard: Sendable {
     public static let executable = "/usr/sbin/screencapture"
     public static let defaultTimeout: TimeInterval = 120
@@ -46,10 +49,13 @@ public struct ScreenshotToClipboard: Sendable {
     private let runner: any ScreenshotProcessRunning
     private let clipboardChangeCount: @Sendable () -> Int
     private let timeout: TimeInterval
+    private let saver: ScreenshotSaver?
 
     public init(runner: any ScreenshotProcessRunning = ScreenshotProcessRunner(),
                 clipboardChangeCount: @escaping @Sendable () -> Int,
+                saver: ScreenshotSaver? = nil,
                 timeout: TimeInterval = ScreenshotToClipboard.defaultTimeout) {
+        self.saver = saver
         self.runner = runner
         self.clipboardChangeCount = clipboardChangeCount
         self.timeout = timeout
@@ -71,9 +77,17 @@ public struct ScreenshotToClipboard: Sendable {
             return .failed(.launchFailed)
         }
         let changed = clipboardChangeCount() != before
-        if status != 0 { return changed ? .copied : .failed(.captureFailed) }
+        if status != 0 { return changed ? saveCopied() : .failed(.captureFailed) }
         // screencapture exits 0 on Esc too; an untouched clipboard means the user cancelled.
-        return changed ? .copied : .cancelled
+        return changed ? saveCopied() : .cancelled
+    }
+
+    private func saveCopied() -> ScreenshotResult {
+        guard let saver else { return .copied }
+        switch saver.save() {
+        case .success: return .copiedAndSaved
+        case .failure(let failure): return .copiedButNotSaved(failure)
+        }
     }
 }
 

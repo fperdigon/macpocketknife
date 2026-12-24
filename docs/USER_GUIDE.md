@@ -116,8 +116,8 @@ buffers; the app excludes its own system audio.
 
 Files are named `Audio YYYY-MM-DD HH.MM.SS.m4a`, with a numbered suffix for
 collisions, in the same folder selected in **Settings > Tools > Screen recording**.
-The default is `~/Movies/MacPocketKnife`. **Show recordings in Finder** opens that
-folder for audio and video. The **Audio recording saved** notification includes
+The default is `~/Movies/MacPocketKnife`. **Show recordings and screenshots in Finder** opens that
+folder for audio, video and screenshots. The **Audio recording saved** notification includes
 **Show in Finder** to select the saved file. Temporary `.Recording-<uuid>.m4a`
 files are renamed atomically after finalization. At least 1 GB of free space is
 required to start, and critically low space stops and finalizes capture.
@@ -247,8 +247,14 @@ recording content is never logged or sent to Telegram.
 Choose **Screenshot to clipboard…** in the menu bar. The pointer turns into the
 native crosshair: drag to select an area, press Space to switch to window mode,
 or press Esc to cancel. The image goes straight to the clipboard, so paste it
-with Command-V into WhatsApp, Messages, Slack or any other app. Nothing is
-saved to disk. The menu item is disabled while a selection is in progress, and
+with Command-V into WhatsApp, Messages, Slack or any other app. A copy is
+also saved as a PNG named `Screenshot YYYY-MM-DD at HH.MM.SS.png` (`-2`, `-3` for
+collisions) in the recordings folder (default `~/Movies/MacPocketKnife`, changeable in
+**Settings > Tools > Screen recording**). If the file cannot be saved the clipboard
+copy still works and the notice says so. Files are readable only by you; the app never
+deletes them, so remove them in Finder (**Show recordings and screenshots in Finder**)
+when you no longer need them. Hover over **Screenshot to clipboard…**, **Record screen…**
+or **Record audio…** to see the folder (with your home folder shown as `~`). The menu item is disabled while a selection is in progress, and
 it works while a screen or audio recording is running.
 
 It needs the same Screen Recording permission as the recorder. If the capture

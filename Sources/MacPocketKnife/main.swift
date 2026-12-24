@@ -154,9 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(recordAudio)
         screenshot.target = self
         screenshot.action = #selector(captureScreenshot)
-        screenshot.toolTip = "Select an area (Space switches to a window, Esc cancels) and copy it to the clipboard."
         menu.addItem(screenshot)
-        let recordings = NSMenuItem(title: "Show recordings in Finder", action: #selector(showRecordings), keyEquivalent: "")
+        let recordings = NSMenuItem(title: "Show recordings and screenshots in Finder", action: #selector(showRecordings), keyEquivalent: "")
         recordings.target = self
         menu.addItem(recordings)
         authorization.isEnabled = false
@@ -284,6 +283,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dictate.title = label + shortcut
         dictate.state = active ? .on : .off
         dictate.toolTip = recording ? "\(dictation.wordCount) words transcribed" : "Transcribe speech on this Mac and copy it to the clipboard."
+        let folderPath = settings.settings.validated().screenRecordingFolder
+        screenshot.toolTip = SaveLocationText.screenshotTooltip(folderPath: folderPath)
+        recordScreen.toolTip = SaveLocationText.recordingTooltip(folderPath: folderPath)
+        recordAudio.toolTip = SaveLocationText.recordingTooltip(folderPath: folderPath)
         let screenActive = screenRecording.state == .recording
         let screenBusy = screenActive || screenRecording.state == .starting || screenRecording.state == .stopping
         let screenLabel = screenBusy ? "Stop recording" : "Record screen…"
@@ -412,7 +415,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !screenshotRunning else { return }
         screenshotRunning = true
         screenshot.isEnabled = false
-        let capture = ScreenshotToClipboard(clipboardChangeCount: { NSPasteboard.general.changeCount })
+        let folderPath = settings.settings.validated().screenRecordingFolder
+        let saver = ScreenshotSaver(folderPath: folderPath, source: PasteboardScreenshotSource())
+        let capture = ScreenshotToClipboard(clipboardChangeCount: { NSPasteboard.general.changeCount }, saver: saver)
         Task.detached(priority: .userInitiated) { [weak self] in
             let result = capture.capture()
             await self?.finishScreenshot(result)
@@ -425,6 +430,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch result {
         case .copied:
             await localNotifier.deliver(Notice(kind: .info, title: "Screenshot copied", body: "Paste it with Command-V."))
+        case .copiedAndSaved:
+            await localNotifier.deliver(Notice(kind: .info, title: "Screenshot copied and saved", body: "Paste it with Command-V. The PNG is in your recordings folder."))
+        case .copiedButNotSaved:
+            await localNotifier.deliver(Notice(kind: .info, title: "Screenshot copied (could not save a file)", body: "Paste it with Command-V."))
         case .cancelled:
             break
         case .failed:
