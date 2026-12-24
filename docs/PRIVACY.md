@@ -30,8 +30,11 @@ Only dictation preferences (shortcut and language) are stored in UserDefaults.
 ## Screenshot to clipboard
 
 **Screenshot to clipboard…** runs the system `screencapture` tool and places the
-image on the general clipboard only. The app does not store, log, read or send the
-screenshot. Clipboard managers and Universal Clipboard are outside this app's control.
+image on the general clipboard. The app then reads that image once to save a PNG in
+the recordings folder (default `~/Movies/MacPocketKnife`, owner-only permissions). It
+is stored only on this Mac, never uploaded, logged or sent anywhere, and never deleted
+automatically; delete the files yourself in Finder. Clipboard behavior is unchanged.
+Clipboard managers and Universal Clipboard are outside this app's control.
 
 ## Audio-only recording
 
