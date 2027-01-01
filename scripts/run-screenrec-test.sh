@@ -296,16 +296,33 @@ install_runner_audio() {
 
 # Disposable CI runners only. A system password prompt (for example assistantd asking for
 # the CI keychain after the speech test restarts it) sits above the clip player and hides
-# the frames the verifier samples. Dismiss it before capturing.
+# the frames the verifier samples. Killing the prompt alone is not enough: while its
+# requester lives, the prompt comes back. So stop the requesters first, then require the
+# prompt to stay away before capturing.
 dismiss_password_prompt_on_runner() {
     $ci || return 0
-    pgrep -x SecurityAgent >/dev/null 2>&1 || return 0
-    if run_with_timeout 15 sudo -n killall SecurityAgent; then
-        echo "Dismissed a password prompt on the disposable CI runner"
+    case "$(run_with_timeout 15 security default-keychain -d user 2>/dev/null)" in
+        *ci.keychain*)
+            echo "Restoring the login keychain as default on the disposable CI runner"
+            run_with_timeout 15 security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
+            run_with_timeout 15 security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
+            ;;
+    esac
+    run_with_timeout 15 killall -u "$(id -un)" assistantd corespeechd speechd siriknowledged 2>/dev/null || true
+    local round=0 quiet=0
+    while [ "$round" -lt 10 ] && [ "$quiet" -lt 3 ]; do
+        round=$((round + 1))
         sleep 2
-    else
-        echo "Could not dismiss the SecurityAgent password prompt"
-    fi
+        if pgrep -x SecurityAgent >/dev/null 2>&1; then
+            quiet=0
+            echo "Dismissing a password prompt on the disposable CI runner (round $round)"
+            run_with_timeout 15 killall -u "$(id -un)" assistantd 2>/dev/null || true
+            run_with_timeout 15 sudo -n killall SecurityAgent || echo "Could not dismiss the SecurityAgent password prompt"
+        else
+            quiet=$((quiet + 1))
+        fi
+    done
+    [ "$quiet" -ge 3 ] || echo "WARNING: a password prompt keeps coming back; it may cover the capture"
 }
 
 attempt=0
