@@ -79,7 +79,7 @@ jobs:
   # uses the GitHub-hosted macos-26. A fork PR must never get the self-hosted label. The real security gates
   # are the repository setting "Require approval for all external contributors", the disposable VM and its
   # network isolation: a fork PR can edit this file, so the conditional below is defence in depth only.
-  # Release and signing workflows must stay on GitHub-hosted runners.
+  # Release jobs use a separate runner class and golden image (macos-rmount-release, see release.yml).
   pick-runner:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest

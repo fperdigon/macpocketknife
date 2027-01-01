@@ -58,10 +58,24 @@ app's TCC permission grants and updater.
 
 ## CI runners
 
-The `build-and-test` job runs on the maintainer's self-hosted macOS runner (a disposable VM, Xcode 27.x)
-when it is available, and on GitHub-hosted `macos-26` (Xcode 26.6) otherwise, so changes must build with
-both. Pull requests from forks always use the hosted runner. Release and signing jobs never use the
-self-hosted runner.
+The maintainer has a self-hosted macOS runner (disposable VMs, one per job, Xcode 27.x). It is used when it
+is available; GitHub-hosted runners are the fallback.
+
+| Jobs | Self-hosted label | Heartbeat variable | Hosted fallback |
+|---|---|---|---|
+| `ci.yml` `build-and-test` | `macos-rmount` | `RMOUNT_RUNNER_HEARTBEAT` | `macos-26` (Xcode 26.6) |
+| `release.yml` `build` | `macos-rmount-release` | `RMOUNT_RUNNER_RELEASE_HEARTBEAT` | `macos-26` (Xcode 26.6) |
+| `release.yml` publish jobs | `macos-rmount-release` | (follows `build`) | `macos-15` |
+
+Changes must build with both Xcode versions. Pull requests from forks always use the hosted runner. The
+release jobs run on a separate VM image with tighter settings, and only for `main` and `v*` tags. CodeQL
+always runs on a hosted runner.
+
+A heartbeat older than 180 seconds, or a missing one, selects the hosted runner. It is read when the run is
+queued, so a runner that goes down later can leave a job queued: GitHub waits up to 24 hours for it and then
+fails the job. To recover, cancel the run and re-run it (`gh run rerun <id> --failed` is enough): every
+`release.yml` re-run uses hosted runners. The publish jobs use the self-hosted runner only when `build` ran
+there. A published release does not record which runner built it; check the run's job log.
 
 ## macOS integration tests
 
