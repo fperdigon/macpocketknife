@@ -75,6 +75,16 @@ grant_speech_on_runner() {
 # CI only: the runner has Siri and Dictation disabled (kLSRErrorDomain 201), so turn
 # Dictation on for the throwaway runner user. Never used on a developer machine.
 enable_dictation_on_runner() {
+  # The self-hosted VM's job keychain is unlocked only for the job's own session. The
+  # restarted assistantd runs in the desktop session, sees it locked and raises a
+  # password prompt that covers the screen recording test, so go back to the login one.
+  case "$(security default-keychain -d user 2>/dev/null)" in
+    *ci.keychain*)
+      echo "restoring the login keychain as default on this disposable runner"
+      security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
+      security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
+      ;;
+  esac
   echo "enabling Dictation for user $(id -un) on this disposable runner"
   defaults write com.apple.assistant.support "Dictation Enabled" -bool true || true
   defaults write com.apple.assistant.support "Assistant Enabled" -bool true || true
