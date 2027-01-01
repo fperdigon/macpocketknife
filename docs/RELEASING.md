@@ -68,12 +68,15 @@ Build metadata for the updater is embedded before sealing:
   The Release workflow sets `stable` for tags, `nightly` for main, and `dev` for
   other manually selected branches.
 
-CI runs Swift tests with coverage on macOS 14. Pull requests need at least 80%
+CI runs as a single `build-and-test` job on `macos-26` with Xcode 26.6 (the
+Release build uses the same toolchain). Docs-only and draft pull requests skip it.
+It runs Swift tests with coverage. Pull requests need at least 80%
 coverage of changed core source lines through llvm-cov export and diff-cover.
 Generated code, tests and the thin `Sources/MacPocketKnife/` UI executable
 are excluded, as rmount excludes its `App/` UI. Keep testable logic in
-`MacPocketKnifeCore`. The macOS 15 job also compiles the Swift package's app
-scheme with the Xcode toolchain and signing disabled.
+`MacPocketKnifeCore`. The same job also compiles the Swift package's app scheme
+with the Xcode toolchain and signing disabled, then runs the quit, speech and
+screen recording tests.
 
 ## Tag and publish
 

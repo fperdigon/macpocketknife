@@ -154,8 +154,8 @@ swiftc -swift-version 6 scripts/screenrec/verify.swift -o /tmp/verify
 paths; the generator refuses to overwrite files. Media generation, playback and
 analysis use only macOS frameworks, with Python stdlib for orchestration.
 
-The experimental `screenrec-test` CI job currently allows failure and uploads all
-artifacts, with measurements in the step summary. With `--ci` or
+In CI the screen recording test is a blocking step of the `build-and-test` job. It
+uploads all artifacts (`screenrec-test`), with measurements in the step summary. With `--ci` or
 `GITHUB_ACTIONS=true`, it logs display/audio/SIP diagnostics, first attempts capture
 without TCC changes, and retries a permission failure once after granting the test
 bundle access on the disposable runner. **Use `--ci` only on disposable machines.**
