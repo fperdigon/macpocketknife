@@ -261,9 +261,21 @@ grant_screen_capture_on_runner() {
     local system_db="/Library/Application Support/com.apple.TCC/TCC.db"
     local sql="INSERT OR REPLACE INTO access(service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) VALUES('kTCCServiceScreenCapture','$bundle_id',0,2,4,1,0,strftime('%s','now'));"
     echo "Granting ScreenCapture to $bundle_id on disposable CI runner"
-    if ! run_with_timeout 15 sqlite3 "$db" "$sql"; then
-        run_with_timeout 15 sudo sqlite3 "$system_db" "$sql" || return 1
+    # ScreenCapture grants are honoured from the system database, so write both.
+    local written=false
+    if run_with_timeout 15 sqlite3 "$db" "$sql"; then
+        echo "TCC grant written to the user database"
+        written=true
+    else
+        echo "TCC grant not written to the user database"
     fi
+    if run_with_timeout 15 sudo -n sqlite3 "$system_db" "$sql"; then
+        echo "TCC grant written to the system database"
+        written=true
+    else
+        echo "TCC grant not written to the system database"
+    fi
+    $written || return 1
     killall tccd 2>/dev/null || true
     sleep 2
 }
