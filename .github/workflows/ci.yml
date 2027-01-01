@@ -18,26 +18,33 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # never cancel main's runs
 
 jobs:
-  build-and-test:
-    runs-on: macos-15
-    timeout-minutes: 25
+  # Hosted macOS runners are scarce, so macOS work is gated on a cheap ubuntu job: draft PRs run
+  # nothing and docs-only PRs run no macOS job. A job skipped by `if:` counts as passed for required
+  # checks; a workflow skipped by `paths-ignore` would stay "pending" and block the merge, so do not
+  # use paths-ignore.
+  changes:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - name: Select Xcode 16.4
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
-      - name: Swift version
-        run: swift --version
+      # Docs-only PRs skip the macOS job, so the checks that cover every file also run here. If one
+      # fails, this job fails and build-and-test runs (and repeats it), turning the required check red.
       - name: Secret scan
         run: |
           sh scripts/scan-secrets.sh
@@ -46,13 +53,68 @@ jobs:
         run: |
           sh scripts/check-license-headers.sh
           sh scripts/test-check-license-headers.sh
+      - name: Does the change need the macOS job?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --no-renames --name-only "origin/$BASE_REF...HEAD" > "$RUNNER_TEMP/changed.txt"
+          cat "$RUNNER_TEMP/changed.txt"
+          # Docs and repo metadata only: markdown, docs/, LICENSE, NOTICE, issue/PR templates.
+          if grep -v -E '(\.md$|^docs/|^LICENSE$|^NOTICE$|^\.github/ISSUE_TEMPLATE/|^\.github/PULL_REQUEST_TEMPLATE|^\.github/CODEOWNERS$|^\.github/FUNDING\.yml$)' "$RUNNER_TEMP/changed.txt" | grep -q .; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Docs-only change: macOS job skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The single macOS job, so a run waits for a runner only once. Its name is a required status check.
+  # Steps after setup use !cancelled() so one run reports every failure; any failure keeps it red.
+  build-and-test:
+    needs: changes
+    # Runs when `changes` fails too: a skipped job would count as a passed check.
+    if: >-
+      !cancelled() && github.event.pull_request.draft != true
+      && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode 26.6
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Secret scan
+        if: ${{ !cancelled() }}
+        run: |
+          sh scripts/scan-secrets.sh
+          sh scripts/test-scan-secrets.sh
+      - name: Check Apache-2.0 headers
+        if: ${{ !cancelled() }}
+        run: |
+          sh scripts/check-license-headers.sh
+          sh scripts/test-check-license-headers.sh
       - name: Script tests
+        if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s scripts/tests -v
       - name: Build
+        if: ${{ !cancelled() }}
         run: swift build
       - name: Test with coverage
+        id: test
+        if: ${{ !cancelled() }}
         run: swift test --enable-code-coverage
       - name: Coverage report
+        if: ${{ !cancelled() && steps.test.outcome == 'success' }}
         run: |
           PROFDATA="$(dirname "$(swift test --show-codecov-path)")/default.profdata"
           BIN="$(find .build -type f -path '*.xctest/Contents/MacOS/*' | head -1)"
@@ -66,13 +128,14 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
         with:
           name: coverage-report
           path: coverage.txt
       # The thin SPM executable is UI composition code, like rmount's App/.
       # Keep testable logic in MacPocketKnifeCore; exclude UI, generated code and tests.
       - name: New-code coverage gate (>= 80%)
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.test.outcome == 'success' }}
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -96,27 +159,22 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         with:
           name: diff-coverage-report
           path: |
             coverage.lcov
             diff-coverage.md
       - name: Test app bundle
+        if: ${{ !cancelled() }}
         run: sh scripts/test-make-app-bundle.sh
       - name: Test local app bundle
+        if: ${{ !cancelled() }}
         run: sh scripts/test-run-local.sh
 
-  app-build:
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Toolchain versions
-        run: |
-          xcodebuild -version
-          swift --version
       - name: Build app with Xcode (unsigned Swift package)
+        id: xcodebuild
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           xcodebuild -scheme MacPocketKnife -destination 'platform=macOS' \
@@ -124,35 +182,29 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO \
             build 2>&1 | tee xcodebuild.log
       - name: Test normal app termination
+        id: quit
+        if: ${{ !cancelled() && steps.xcodebuild.outcome == 'success' }}
+        timeout-minutes: 5
         run: |
           set -o pipefail
           trap 'tail -n 100 quit-selftest.log' EXIT
           sh scripts/run-quit-test.sh build/Xcode/Build/Products/Debug/MacPocketKnife 2>&1 | tee quit-selftest.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: failure()
+        if: ${{ !cancelled() && (steps.xcodebuild.outcome == 'failure' || steps.quit.outcome == 'failure') }}
         with:
           name: xcodebuild-log
           path: |
             xcodebuild.log
             quit-selftest.log
 
-  speech-test:
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Speech recognition test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
         run: scripts/run-speech-test.sh --ci
 
-  screenrec-test:
-    runs-on: macos-15
-    timeout-minutes: 10
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Select Xcode 16.4
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+      # Last: it changes this disposable runner the most (TCC grant, possibly a virtual audio device).
       - name: Screen recording correlation test
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: scripts/run-screenrec-test.sh --ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
