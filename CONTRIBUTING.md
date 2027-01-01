@@ -56,6 +56,13 @@ The local bundle has the same bundle identifier as the release and runs from
 `build/`. Never copy it into `/Applications`: it would clash with the installed
 app's TCC permission grants and updater.
 
+## CI runners
+
+The `build-and-test` job runs on the maintainer's self-hosted macOS runner (a disposable VM, Xcode 27.x)
+when it is available, and on GitHub-hosted `macos-26` (Xcode 26.6) otherwise, so changes must build with
+both. Pull requests from forks always use the hosted runner. Release and signing jobs never use the
+self-hosted runner.
+
 ## macOS integration tests
 
 `MacPocketKnifeIntegrationTests` runs real caffeinate processes, pseudo-terminal

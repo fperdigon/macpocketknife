@@ -73,21 +73,77 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # Runner choice for build-and-test. The maintainer's self-hosted macOS runner (a disposable VM, label
+  # macos-rmount) is used while its host orchestrator keeps the repository variable
+  # RMOUNT_RUNNER_HEARTBEAT (ISO-8601 UTC) fresh (written every 60 s; stale after 180 s); otherwise the job
+  # uses the GitHub-hosted macos-26. A fork PR must never get the self-hosted label. The real security gates
+  # are the repository setting "Require approval for all external contributors", the disposable VM and its
+  # network isolation: a fork PR can edit this file, so the conditional below is defence in depth only.
+  # Release and signing workflows must stay on GitHub-hosted runners.
+  pick-runner:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      labels: ${{ steps.pick.outputs.labels }}
+    steps:
+      - name: Pick the runner labels
+        id: pick
+        env:
+          HEARTBEAT: ${{ vars.RMOUNT_RUNNER_HEARTBEAT }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          labels='"macos-26"'
+          trusted=false
+          case "$EVENT" in
+            push|workflow_dispatch) trusted=true ;;
+            pull_request) [ "$HEAD_REPO" = "$THIS_REPO" ] && trusted=true ;;
+          esac
+          if [ "$trusted" = true ] && [ -n "$HEARTBEAT" ]; then
+            if beat=$(date -u -d "$HEARTBEAT" +%s 2>/dev/null); then
+              age=$(( $(date -u +%s) - beat ))
+              echo "Runner heartbeat is ${age}s old"
+              if [ "$age" -ge -30 ] && [ "$age" -lt 180 ]; then
+                labels='["self-hosted","macos-rmount"]'
+              fi
+            else
+              echo "Heartbeat is not a valid date; using the hosted runner"
+            fi
+          fi
+          echo "Runner labels: $labels"
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+
   # The single macOS job, so a run waits for a runner only once. Its name is a required status check.
   # Steps after setup use !cancelled() so one run reports every failure; any failure keeps it red.
   build-and-test:
-    needs: changes
-    # Runs when `changes` fails too: a skipped job would count as a passed check.
+    needs: [changes, pick-runner]
+    # Runs when `changes` or `pick-runner` fails too: a skipped job would count as a passed check.
     if: >-
       !cancelled() && github.event.pull_request.draft != true
       && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
-    runs-on: macos-26
+    # A failed pick-runner leaves no output: fall back to the hosted runner.
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.labels || '"macos-26"') }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # The self-hosted VM has no direct internet, only an HTTP(S) proxy; local traffic must bypass it
+      # and Homebrew must not update itself.
+      - name: Tune the environment for the self-hosted VM
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          {
+            echo "NO_PROXY=127.0.0.1,localhost,::1,${NO_PROXY:-}"
+            echo "no_proxy=127.0.0.1,localhost,::1,${no_proxy:-}"
+            echo "HOMEBREW_NO_AUTO_UPDATE=1"
+            echo "HOMEBREW_NO_INSTALL_CLEANUP=1"
+          } >> "$GITHUB_ENV"
+      # The VM has its own single Xcode in /Applications/Xcode.app.
       - name: Select Xcode 26.6
+        if: ${{ runner.environment != 'self-hosted' }}
         run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
       - name: Toolchain versions
         run: |
