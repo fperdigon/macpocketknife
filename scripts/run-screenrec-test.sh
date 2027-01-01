@@ -130,20 +130,6 @@ finish() {
     if [ "$code" -eq 124 ] || [ -f "$work/timed-out" ]; then code=30; fi
     if [ "$code" -ne 0 ]; then
         echo "FAIL screen recording test (exit $code)"
-        if $ci; then
-            # TEMPORARY: find out why TCC denies capture on the self-hosted VM.
-            echo "== TEMP TCC diagnostics"
-            csrutil status
-            local q="SELECT service,client,client_type,auth_value,auth_reason FROM access WHERE service='kTCCServiceScreenCapture';"
-            echo "-- user db"; sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "$q"
-            echo "-- system db"; sudo -n sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "$q"
-            echo "-- process chain"
-            local p=$$
-            while [ "$p" -gt 1 ]; do ps -o pid=,ppid=,command= -p "$p" | cut -c1-160; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
-            echo "-- tccd log"
-            sudo -n log show --last 3m --info --debug --style compact --predicate 'subsystem == "com.apple.TCC"' 2>&1 \
-                | grep -E 'ScreenCapture|AttributionChain|AUTHREQ_(ATTRIBUTION|SUBJECT|RESULT)|screenrectest' | tail -60 | cut -c1-900
-        fi
         echo "== Failure diagnostics: artifact sizes"
         find "$work" -type f -exec ls -lh {} +
         echo "== Helper processes before cleanup"
