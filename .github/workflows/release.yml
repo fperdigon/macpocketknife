@@ -18,6 +18,10 @@ name: Release
 # The build job holds a read-only token and uploads the DMG as a workflow artifact; the publish
 # job (the only one with write access) re-verifies it and then publishes. Publishing happens only
 # from main or v* tags; manual dispatch is accepted from main only.
+#
+# Runners: jobs use the maintainer's self-hosted release runner (label macos-rmount-release, one
+# disposable VM per job, so files pass between jobs as artifacts only) when it is available, and the
+# GitHub-hosted runners otherwise. See "CI runners" in CONTRIBUTING.md.
 on:
   push:
     branches: [main]
@@ -27,22 +31,74 @@ on:
 permissions: {}
 
 jobs:
+  # The host of the self-hosted runner keeps the repository variable RMOUNT_RUNNER_RELEASE_HEARTBEAT
+  # (ISO-8601 UTC) fresh (written every 60 s; stale after 180 s). GitHub reads variables when the run
+  # is queued, so this describes the runner at that moment. Only main and v* tags may use it.
+  pick-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      labels: ${{ steps.pick.outputs.labels }}
+    steps:
+      - name: Pick the runner labels
+        id: pick
+        env:
+          HEARTBEAT: ${{ vars.RMOUNT_RUNNER_RELEASE_HEARTBEAT }}
+        run: |
+          labels='"macos-26"'
+          trusted=false
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/main|workflow_dispatch:refs/heads/main|push:refs/tags/v[0-9]*) trusted=true ;;
+          esac
+          if [ "$trusted" = true ] && [ -n "$HEARTBEAT" ]; then
+            if beat=$(date -u -d "$HEARTBEAT" +%s 2>/dev/null); then
+              age=$(( $(date -u +%s) - beat ))
+              echo "Runner heartbeat is ${age}s old"
+              if [ "$age" -ge -30 ] && [ "$age" -lt 180 ]; then
+                labels='["self-hosted","macos-rmount-release"]'
+              fi
+            else
+              echo "Heartbeat is not a valid date; using the hosted runner"
+            fi
+          fi
+          echo "Runner labels: $labels"
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: pick-runner
+    # !cancelled(): a failed pick-runner must not skip the release; it falls back to hosted.
     if: >-
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    runs-on: macos-26
+      !cancelled()
+      && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    # Any re-run (attempt 2 or later) uses the hosted runner.
+    runs-on: ${{ fromJSON(github.run_attempt == 1 && needs.pick-runner.outputs.labels || '"macos-26"') }}
     timeout-minutes: 45
     permissions:
       contents: read
     env:
       BUILD_CHANNEL: ${{ github.ref_type == 'tag' && 'stable' || github.ref_name == 'main' && 'nightly' || 'dev' }}
+    outputs:
+      runner: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The self-hosted VM has no direct internet, only an HTTP(S) proxy; local traffic must bypass it
+      # and Homebrew must not update itself.
+      - name: Tune the environment for the self-hosted VM
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          {
+            echo "NO_PROXY=127.0.0.1,localhost,::1,${NO_PROXY:-}"
+            echo "no_proxy=127.0.0.1,localhost,::1,${no_proxy:-}"
+            echo "HOMEBREW_NO_AUTO_UPDATE=1"
+            echo "HOMEBREW_NO_INSTALL_CLEANUP=1"
+          } >> "$GITHUB_ENV"
+      # The VM has its own single Xcode in /Applications/Xcode.app.
       - name: Select Xcode 26.6
+        if: ${{ runner.environment != 'self-hosted' }}
         run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
       - name: Check tag matches app version
         if: github.ref_type == 'tag'
@@ -72,8 +128,18 @@ jobs:
           SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
           SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
         run: scripts/import-signing-identity.sh
+      # On the self-hosted VM (Xcode 27) the default SwiftPM build system stamps the universal binary
+      # with SDK 13.0 (the deployment target) instead of the real SDK, which makes macOS treat the app
+      # as built against an old SDK. The Xcode build system records the real one.
       - name: Build and verify DMG
-        run: scripts/build-release.sh
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          if [ "$RUNNER_KIND" = self-hosted ]; then
+            scripts/build-release.sh --build-system xcode
+          else
+            scripts/build-release.sh
+          fi
       - name: Confirm signing identity
         run: |
           if [ -n "${SIGN_IDENTITY:-}" ]; then
@@ -108,8 +174,11 @@ jobs:
 
   publish-nightly:
     needs: build
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: macos-15
+    if: >-
+      !cancelled() && needs.build.result == 'success'
+      && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # Self-hosted only if the build just ran there (proof that the runner was up); hosted on any re-run.
+    runs-on: ${{ fromJSON(github.run_attempt == 1 && needs.build.outputs.runner == 'self-hosted' && '["self-hosted","macos-rmount-release"]' || '"macos-15"') }}
     timeout-minutes: 20
     permissions:
       contents: write
@@ -123,6 +192,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The self-hosted VM has no direct internet, only an HTTP(S) proxy; local traffic must bypass it
+      # and Homebrew must not update itself.
+      - name: Tune the environment for the self-hosted VM
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          {
+            echo "NO_PROXY=127.0.0.1,localhost,::1,${NO_PROXY:-}"
+            echo "no_proxy=127.0.0.1,localhost,::1,${no_proxy:-}"
+            echo "HOMEBREW_NO_AUTO_UPDATE=1"
+            echo "HOMEBREW_NO_INSTALL_CLEANUP=1"
+          } >> "$GITHUB_ENV"
+      - name: Install the GitHub CLI on the self-hosted VM
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: command -v gh >/dev/null || brew install gh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
@@ -138,8 +221,11 @@ jobs:
 
   publish-stable:
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-15
+    if: >-
+      !cancelled() && needs.build.result == 'success'
+      && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # Self-hosted only if the build just ran there (proof that the runner was up); hosted on any re-run.
+    runs-on: ${{ fromJSON(github.run_attempt == 1 && needs.build.outputs.runner == 'self-hosted' && '["self-hosted","macos-rmount-release"]' || '"macos-15"') }}
     timeout-minutes: 20
     permissions:
       contents: write
@@ -152,6 +238,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The self-hosted VM has no direct internet, only an HTTP(S) proxy; local traffic must bypass it
+      # and Homebrew must not update itself.
+      - name: Tune the environment for the self-hosted VM
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          {
+            echo "NO_PROXY=127.0.0.1,localhost,::1,${NO_PROXY:-}"
+            echo "no_proxy=127.0.0.1,localhost,::1,${no_proxy:-}"
+            echo "HOMEBREW_NO_AUTO_UPDATE=1"
+            echo "HOMEBREW_NO_INSTALL_CLEANUP=1"
+          } >> "$GITHUB_ENV"
+      - name: Install the GitHub CLI on the self-hosted VM
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: command -v gh >/dev/null || brew install gh
       - name: Require tagged commit on main with passing CI
         env:
           GH_TOKEN: ${{ github.token }}
