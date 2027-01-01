@@ -294,11 +294,26 @@ install_runner_audio() {
     run_with_timeout 30 system_profiler SPAudioDataType || true
 }
 
+# Disposable CI runners only. A system password prompt (for example assistantd asking for
+# the CI keychain after the speech test restarts it) sits above the clip player and hides
+# the frames the verifier samples. Dismiss it before capturing.
+dismiss_password_prompt_on_runner() {
+    $ci || return 0
+    pgrep -x SecurityAgent >/dev/null 2>&1 || return 0
+    if run_with_timeout 15 sudo -n killall SecurityAgent; then
+        echo "Dismissed a password prompt on the disposable CI runner"
+        sleep 2
+    else
+        echo "Could not dismiss the SecurityAgent password prompt"
+    fi
+}
+
 attempt=0
 run_attempt() {
     attempt=$((attempt + 1))
     local recording="$work/recording-$attempt.mp4" code=0
     echo "== Capture attempt $attempt"
+    dismiss_password_prompt_on_runner
     run_with_timeout 42 "$player/Contents/MacOS/play-clip" "$work/reference.mp4" > "$work/player-$attempt.log" 2>&1 &
     player_pid=$!
     # Wait for advancing media time, rather than assuming process launch means playback.
